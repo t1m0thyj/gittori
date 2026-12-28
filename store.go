@@ -74,6 +74,7 @@ type Repo struct {
 	Missing      bool      `json:"missing,omitempty"` // No longer listed by GitHub
 	MissingSince time.Time `json:"missing_since,omitzero"`
 	LastSuccess  time.Time `json:"last_success,omitzero"`
+	LastCheck    time.Time `json:"last_check,omitzero"` // Last successful integrity check
 	Error        string    `json:"error,omitempty"`
 	Size         int64     `json:"size,omitempty"`
 }

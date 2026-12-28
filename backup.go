@@ -183,6 +183,19 @@ func (b *Backup) run(ctx context.Context, run Run, out *runLog) {
 		run.Failed++
 	}
 	done := map[string]bool{}
+	succeeded, failed := map[string]bool{}, map[string]bool{}
+	fail := func(key string, err error) {
+		out.Error("%s: %v", key, err)
+		if failed[key] {
+			return // Count each repository once
+		}
+		if succeeded[key] {
+			run.OK--
+		}
+		failed[key] = true
+		run.Failed++
+		save()
+	}
 	listed := map[string]bool{} // Accounts whose repositories are known in this run
 	for _, account := range accounts {
 		if ctx.Err() != nil {
@@ -222,9 +235,9 @@ func (b *Backup) run(ctx context.Context, run Run, out *runLog) {
 			case errors.Is(err, errNoWiki):
 				out.Info("%s: skipping, no wiki found (normal if it has no pages, otherwise check the token's access)", item.repo.Key())
 			case err != nil:
-				out.Error("%s: %v", item.repo.Key(), err)
-				run.Failed++
+				fail(item.repo.Key(), err)
 			default:
+				succeeded[item.repo.Key()] = true
 				run.OK++
 			}
 			save()
@@ -233,6 +246,7 @@ func (b *Backup) run(ctx context.Context, run Run, out *runLog) {
 
 	if ctx.Err() == nil {
 		run.Failed += b.deleteMissing(listed, out)
+		b.checkBackups(ctx, fail, out)
 	}
 
 	run.End = time.Now()
@@ -386,6 +400,7 @@ func (b *Backup) backupRepo(ctx context.Context, a Account, item backupItem, out
 	ctx, cancel := context.WithTimeout(ctx, repoTimeout)
 	defer cancel()
 	repo := item.repo
+	_, statErr := os.Stat(b.RepoDir(repo))
 	err := explain(b.mirror(ctx, a, item, out))
 	if errors.Is(err, errNoWiki) || errors.Is(ctx.Err(), context.Canceled) {
 		return err
@@ -396,11 +411,14 @@ func (b *Backup) backupRepo(ctx context.Context, a Account, item backupItem, out
 	size := dirSize(b.RepoDir(repo))
 	b.update(func(d *Data) {
 		old := d.Repos[repo.Key()]
-		repo.LastSuccess, repo.Size = old.LastSuccess, size
+		repo.LastSuccess, repo.LastCheck, repo.Size = old.LastSuccess, old.LastCheck, size
 		if err != nil {
 			repo.Error = err.Error()
 		} else {
 			repo.LastSuccess = time.Now()
+			if statErr != nil { // git verifies everything it downloads
+				repo.LastCheck = repo.LastSuccess
+			}
 		}
 		d.Repos[repo.Key()] = repo
 	})

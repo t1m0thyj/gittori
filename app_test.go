@@ -786,6 +786,86 @@ func TestKeepsOverwrittenHistory(t *testing.T) {
 	}
 }
 
+func TestIntegrityCheck(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.repos["/user/repos"] = []map[string]any{f.repo("me", "a"), f.repo("me", "b")}
+	f.accounts(Account{ID: "1", Name: "me", Token: testToken})
+	f.run()
+	dir := f.backup.RepoDir(Repo{Owner: "me", Name: "a"})
+	due := func() {
+		f.store.Update(func(d *Data) error {
+			for key, r := range d.Repos {
+				if r.LastCheck.IsZero() && r.Error == "" {
+					t.Errorf("%s has no check date", key)
+				}
+				r.LastCheck = time.Now().Add(-checkInterval - time.Hour)
+				d.Repos[key] = r
+			}
+			return nil
+		})
+	}
+	if log := f.log(f.run()); strings.Contains(log, "Integrity") {
+		t.Error("checked again right away")
+	}
+	// Unusual, but intact: git fsck complains about this commit
+	tree := f.git(f.upstream, "rev-parse", "HEAD^{tree}")
+	raw := filepath.Join(t.TempDir(), "commit")
+	os.WriteFile(raw, []byte("tree "+tree+"\nparent "+f.git(f.upstream, "rev-parse", "HEAD")+"\nauthor T <t@example.com 0 +0000\ncommitter T <t@example.com> 0 +0000\n\nodd\n"), 0o644)
+	f.git(f.upstream, "update-ref", "refs/heads/main", f.git(f.upstream, "hash-object", "-t", "commit", "-w", "--literally", raw))
+	due()
+	if run := f.run(); run.Status != RunOK || !strings.Contains(f.log(run), "2 backups are intact") {
+		t.Fatal(f.log(run))
+	}
+
+	// Loose objects first, then the same in a pack
+	for _, pattern := range []string{"objects/??/*", "objects/pack/*.pack", "objects/pack/*.idx"} {
+		if strings.Contains(pattern, "pack") {
+			f.git(dir, "gc", "-q")
+		}
+		files, _ := filepath.Glob(filepath.Join(dir, pattern))
+		if len(files) == 0 {
+			t.Fatalf("no %s", pattern)
+		}
+		file := files[0]
+		good, _ := os.ReadFile(file)
+		bad := slices.Clone(good)
+		bad[len(bad)/2] ^= 1
+		os.Chmod(file, 0o644)
+		os.WriteFile(file, bad, 0o644)
+		if err := checkRepo(t.Context(), dir); err == nil {
+			t.Errorf("%s: damage not found", pattern)
+		}
+		os.WriteFile(file, good, 0o644)
+		if err := checkRepo(t.Context(), dir); err != nil {
+			t.Errorf("%s: %v", pattern, err)
+		}
+	}
+
+	// Reported until repaired, also when it's not on GitHub anymore
+	f.repos["/user/repos"] = []map[string]any{f.repo("me", "b")}
+	pack, _ := filepath.Glob(filepath.Join(dir, "objects/pack/*.pack"))
+	good, _ := os.ReadFile(pack[0])
+	os.Chmod(pack[0], 0o644)
+	os.WriteFile(pack[0], append([]byte("X"), good[1:]...), 0o644)
+	due()
+	for range 2 {
+		if run := f.run(); run.OK != 1 || run.Failed != 1 || !strings.HasPrefix(f.store.Get().Repos["me/a"].Error, damaged) {
+			t.Errorf("damage not reported: %+v %s", run, f.log(run))
+		}
+	}
+	os.WriteFile(pack[0], good, 0o644)
+	if run := f.run(); run.Status != RunOK || f.store.Get().Repos["me/a"].Error != "" {
+		t.Errorf("still failing: %s", f.log(run))
+	}
+
+	// Missing data
+	os.Remove(pack[0])
+	if err := checkRepo(t.Context(), dir); err == nil {
+		t.Error("missing data not found")
+	}
+}
+
 func TestDefaultToken(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
