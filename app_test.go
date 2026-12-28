@@ -196,7 +196,7 @@ func TestUpdatesFollowUpstream(t *testing.T) {
 	if got, want := f.git(dir, "rev-parse", "HEAD"), f.git(f.upstream, "rev-parse", "trunk"); got != want {
 		t.Errorf("HEAD is %s, want %s", got, want)
 	}
-	if got := f.git(dir, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags"); got != "refs/heads/trunk" {
+	if got := f.git(dir, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags", keptRefs); got != "refs/heads/trunk" {
 		t.Errorf("refs: %s", got)
 	}
 }
@@ -649,7 +649,7 @@ func TestRefSettings(t *testing.T) {
 		f.accounts(Account{ID: "1", Name: "me", Token: testToken, Refs: refs})
 		run := f.run()
 		dir := f.backup.RepoDir(f.store.Get().Repos["me/a"])
-		if got := strings.Join(strings.Fields(f.git(dir, "for-each-ref", "--format=%(refname:lstrip=1)", "refs/heads", "refs/tags", "refs/pull")), " "); run.Status != RunOK || got != want {
+		if got := strings.Join(strings.Fields(f.git(dir, "for-each-ref", "--format=%(refname:lstrip=1)", "refs/heads", "refs/tags", "refs/pull", keptRefs)), " "); run.Status != RunOK || got != want {
 			t.Errorf("%q: got %s, want %s\n%s", refs, got, want, f.log(run))
 		}
 		if got := f.git(dir, "symbolic-ref", "HEAD"); got != "refs/heads/"+a["default_branch"].(string) {
@@ -724,6 +724,65 @@ func TestMetadataSurvivesLostSettings(t *testing.T) {
 	}
 	if _, err := os.Stat(f.backup.RepoDir(repos["me/gone"])); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestKeepsOverwrittenHistory(t *testing.T) {
+	t.Parallel()
+	for _, refs := range []string{RefsAll, RefsBranches, RefsDefault} {
+		t.Run(refs, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.repos["/user/repos"] = []map[string]any{f.repo("me", "a")}
+			f.accounts(Account{ID: "1", Name: "me", Token: testToken, Refs: refs})
+			f.run()
+			dir := f.backup.RepoDir(Repo{Owner: "me", Name: "a"})
+			kept := func() []string {
+				return strings.Fields(f.git(dir, "for-each-ref", "--format=%(objectname)", keptRefs))
+			}
+			update := func(want ...string) string {
+				t.Helper()
+				run := f.run()
+				f.git(dir, "gc", "-q", "--prune=now")
+				if got := kept(); run.Status != RunOK || !slices.Equal(got, want) {
+					t.Fatalf("%q: kept %v, want %v\n%s", refs, got, want, f.log(run))
+				}
+				return f.log(run)
+			}
+
+			f.write("second.txt", "2")
+			f.commit("second")
+			update() // A normal push
+			old := f.git(f.upstream, "rev-parse", "main")
+
+			f.git(f.upstream, "checkout", "-q", "--orphan", "wiped")
+			f.git(f.upstream, "commit", "-q", "-m", "wiped")
+			f.git(f.upstream, "branch", "-M", "wiped", "main")
+			if log := update(old); !strings.Contains(log, "main was overwritten") {
+				t.Error(log)
+			}
+			if got, want := f.git(dir, "rev-parse", "main"), f.git(f.upstream, "rev-parse", "main"); got != want {
+				t.Errorf("main is %s, want %s", got, want)
+			}
+			update(old) // Only once
+			ref := f.git(dir, "for-each-ref", "--format=%(refname)", keptRefs)
+			body := f.request("GET", "/r/me/a?ref="+ref, nil).Body.String()
+			if !strings.Contains(body, "second.txt") || !strings.Contains(body, "main until ") {
+				t.Errorf("kept version can't be browsed: %s", body)
+			}
+
+			// Interrupted after fetching, before the old version was kept
+			wiped := f.git(dir, "rev-parse", "main")
+			f.git(f.upstream, "commit", "-q", "--amend", "-m", "amended")
+			f.git(dir, "fetch", "-q", "origin")
+			if got := f.git(dir, "rev-parse", "main"); got == wiped {
+				t.Fatal("not fetched")
+			}
+			f.run()
+			if got := kept(); len(got) != 2 || !slices.Contains(got, wiped) {
+				t.Errorf("%q: kept %v, want also %s", refs, got, wiped)
+			}
+		})
 	}
 }
 

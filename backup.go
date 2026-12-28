@@ -461,7 +461,7 @@ func (b *Backup) mirror(ctx context.Context, a Account, item backupItem, out *ru
 // fetch updates an existing backup so that it contains exactly the wanted refs.
 func fetch(ctx context.Context, dir, refs, token string, item backupItem, out *runLog) error {
 	head := "refs/heads/" + item.defaultBranch
-	specs := []string{"+refs/*:refs/*"}
+	specs := []string{"+refs/*:refs/*", "^" + ownRefs + "*"}
 	wanted := func(string) bool { return true }
 	switch refs {
 	case RefsBranches:
@@ -491,6 +491,10 @@ func fetch(ctx context.Context, dir, refs, token string, item backupItem, out *r
 	if err != nil {
 		return err
 	}
+	oldBranch, err := rememberHead(ctx, dir, out)
+	if err != nil {
+		return err
+	}
 	var output bytes.Buffer
 	if err := runGit(ctx, dir, token, item.cloneURL, &runLog{w: &output}, "fetch", "--prune", "origin"); err != nil {
 		if len(existing) == 0 && strings.Contains(err.Error(), "couldn't find remote ref") {
@@ -513,13 +517,21 @@ func fetch(ctx context.Context, dir, refs, token string, item backupItem, out *r
 		}
 	}
 
+	branches := []string{"HEAD"}
+	if oldBranch != "" && wanted(oldBranch) {
+		branches = append(branches, oldBranch)
+	}
+	if err := keepOverwritten(ctx, dir, item.repo.Key(), oldBranch, branches, out); err != nil {
+		return err
+	}
+
 	// Left over from before the setting or the default branch changed
 	if existing, err = allRefs(ctx, dir); err != nil {
 		return err
 	}
 	var deletions []string
 	for _, ref := range existing {
-		if !wanted(ref) {
+		if !wanted(ref) && !strings.HasPrefix(ref, ownRefs) {
 			deletions = append(deletions, "delete "+ref+"\n")
 		}
 	}

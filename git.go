@@ -75,7 +75,7 @@ var errNotFound = errors.New("not found")
 type Ref struct{ Full, Short, Kind string }
 
 func listRefs(ctx context.Context, dir string) ([]Ref, error) {
-	out, _, err := gitOutput(ctx, dir, listLimit, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags")
+	out, _, err := gitOutput(ctx, dir, listLimit, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags", keptRefs)
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +84,12 @@ func listRefs(ctx context.Context, dir string) ([]Ref, error) {
 		full = strings.TrimSpace(full)
 		if short, ok := strings.CutPrefix(full, "refs/heads/"); ok {
 			refs = append(refs, Ref{full, short, "branch"})
+		} else if kept, ok := strings.CutPrefix(full, keptRefs); ok {
+			at, branch, _ := strings.Cut(kept, "/")
+			if t, err := time.ParseInLocation(keptTime, at, time.Local); err == nil {
+				at = t.Format("Jan 2 2006, 15:04")
+			}
+			refs = append(refs, Ref{full, branch + " until " + at, "kept"})
 		} else {
 			refs = append(refs, Ref{full, strings.TrimPrefix(full, "refs/tags/"), "tag"})
 		}

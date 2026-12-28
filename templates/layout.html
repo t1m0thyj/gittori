@@ -44,6 +44,7 @@
     {{$current := .V.Ref}}
     <optgroup label="Branches">{{range .V.Refs}}{{if eq .Kind "branch"}}<option value="{{.Full}}"{{if eq .Full $current}} selected{{end}}>{{.Short}}</option>{{end}}{{end}}</optgroup>
     <optgroup label="Tags">{{range .V.Refs}}{{if eq .Kind "tag"}}<option value="{{.Full}}"{{if eq .Full $current}} selected{{end}}>{{.Short}}</option>{{end}}{{end}}</optgroup>
+    <optgroup label="Overwritten on GitHub">{{range .V.Refs}}{{if eq .Kind "kept"}}<option value="{{.Full}}"{{if eq .Full $current}} selected{{end}}>{{.Short}}</option>{{end}}{{end}}</optgroup>
   </select>
   <button>Switch</button>
 </form>
