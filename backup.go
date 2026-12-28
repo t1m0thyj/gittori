@@ -124,6 +124,7 @@ func (b *Backup) Start(trigger string) error {
 	b.wg.Go(func() {
 		defer logFile.Close()
 		b.run(ctx, run, &runLog{w: logFile})
+		dropCache(b.ctx, b.dataDir, run.Start)
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		cancel()
