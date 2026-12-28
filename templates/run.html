@@ -1,0 +1,11 @@
+{{define "content"}}
+<div class="titlebar">
+  <h1>Backup log</h1>
+  {{if .Refresh}}<form method="post" action="/stop"><button>Stop backup</button></form>{{end}}
+</div>
+<p class="secondary">{{template "status" .Run.Status}} · {{date .Run.Start}} · {{.Run.Trigger}} · {{.Run.OK}} ok, {{.Run.Failed}} failed ·
+  {{if .OnlyErrors}}<a href="/run/{{.Run.ID}}">Show everything</a>{{else}}<a href="/run/{{.Run.ID}}?errors=1">Show only errors</a>{{end}}</p>
+{{if .Truncated}}<p class="notice">Only the end of this log is shown.</p>{{end}}
+<pre class="log">{{range .Lines}}<span{{if .Error}} class="bad"{{end}}>{{.Text}}</span>
+{{else}}Nothing to show{{end}}</pre>
+{{end}}

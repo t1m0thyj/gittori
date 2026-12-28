@@ -1,0 +1,6 @@
+{{define "content"}}
+{{template "repohead" .}}
+<p>Commit <code>{{.SHA}}</code></p>
+{{if .Truncated}}<p class="notice">This commit is large, so only the first 1 MB is shown.</p>{{end}}
+<pre class="code diff">{{range .Lines}}<span{{with .Class}} class="{{.}}"{{end}}>{{.Text}}</span>{{end}}</pre>
+{{end}}

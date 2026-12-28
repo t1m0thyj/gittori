@@ -1,0 +1,17 @@
+{{define "content"}}{{$v := .V}}
+{{template "repohead" .}}
+<div class="toolbar">
+  {{template "refform" .}}
+  <span class="links"><a href="{{$v.Link "commits" $v.Path}}">History</a> <a href="{{$v.Link "raw" $v.Path}}">{{if .Image}}Open{{else}}Download{{end}}</a></span>
+</div>
+<p class="crumbs">{{template "crumbs" .}}</p>
+{{if .Image}}<img class="preview" src="{{$v.Link "raw" $v.Path}}" alt="{{$v.Path}}">
+{{else if .Binary}}<p class="notice">Binary file. Download it to view.</p>
+{{else}}{{if .Truncated}}<p class="notice">Only the first 1 MB is shown. Download it to see the rest.</p>{{end}}
+<div class="code file-view">
+<pre class="numbers" aria-hidden="true">
+{{.Numbers}}</pre>
+<pre>
+<code{{with .Lang}} data-lang="{{.}}"{{end}}>{{.Code}}</code></pre>
+</div>{{end}}
+{{end}}

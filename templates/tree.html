@@ -1,0 +1,20 @@
+{{define "content"}}{{$v := .V}}
+{{template "repohead" .}}
+{{if .Empty}}<p class="notice">This repository has no branches or tags.</p>{{else}}
+<div class="toolbar">
+  {{template "refform" .}}
+  <span class="links"><a href="{{$v.Link "commits" $v.Path}}">History</a> <a href="{{$v.Link "zip" ""}}">Download ZIP</a></span>
+</div>
+{{if $v.Path}}<p class="crumbs">{{template "crumbs" .}}</p>{{end}}
+{{with .Latest}}<p class="small"><a href="/r/{{$v.Owner}}/{{$v.Name}}/commit/{{.SHA}}"><code>{{short .SHA}}</code></a> {{.Subject}} <span class="muted">{{.Author}}, {{ago .Time}}</span></p>{{end}}
+<svg class="symbols" width="0" height="0" aria-hidden="true">
+  <symbol id="folder" viewBox="0 0 16 16"><path fill="currentColor" d="M1.5 3.5a1 1 0 0 1 1-1h3.6a1 1 0 0 1 .7.3l1.2 1.2h5.5a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="file" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" d="M3.5 1.6h5.5l3.5 3.5v9.3h-9zM9 1.6v3.5h3.5"/></symbol>
+</svg>
+<div class="scroll"><table class="files"><tbody>
+  {{range .Entries}}<tr>
+    <td><svg class="icon{{if or .Dir .Submodule}} folder" role="img" aria-label="Folder"><use href="#folder"/>{{else}}" role="img" aria-label="File"><use href="#file"/>{{end}}</svg>{{if .Submodule}}{{.Name}} <span class="tag">submodule</span>{{else}}<a href="{{$v.Link "" .Path}}">{{.Name}}</a>{{end}}</td>
+    <td class="mono num muted">{{if not (or .Dir .Submodule)}}{{bytes .Size}}{{end}}</td>
+  </tr>{{end}}
+</tbody></table></div>
+{{end}}{{end}}

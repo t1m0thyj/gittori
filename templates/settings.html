@@ -1,0 +1,110 @@
+{{define "accountfields"}}
+<input type="hidden" name="id" value="{{.ID}}">
+<div class="fields">
+<label>GitHub user, organization or team
+  <input name="name" value="{{.Name}}" placeholder="octocat, my-org or my-org/my-team" required autocomplete="off"></label>
+<label>Access token
+  <input name="token" type="password" autocomplete="new-password" placeholder="{{if and .ID .Token}}Saved, leave empty to keep it{{else if .HasDefaultToken}}Empty: use GITHUB_TOKEN from .env{{else if .ID}}None{{else}}Needed for private repositories and teams{{end}}"></label>
+<label>Repositories to skip
+  <input name="exclude" value="{{join .Exclude ", "}}" placeholder="Names, separated by commas" autocomplete="off"></label>
+<div><label>What to copy
+  <select name="refs">
+    <option value="">Everything, including pull request branches</option>
+    <option value="branches"{{if eq .Refs "branches"}} selected{{end}}>All branches and tags</option>
+    <option value="default"{{if eq .Refs "default"}} selected{{end}}>Only the default branch and its tags</option>
+  </select></label>
+{{if .ID}}<p class="muted small">Copying fewer branches removes the others from existing backups on the next run.</p>{{end}}
+</div>
+</div>
+<div class="checks">
+  <label><input type="checkbox" name="forks"{{if .Forks}} checked{{end}}> Forks</label>
+  <label><input type="checkbox" name="archived"{{if .Archived}} checked{{end}}> Archived</label>
+  <label><input type="checkbox" name="wikis"{{if .Wikis}} checked{{end}}> Wikis</label>
+</div>
+<div class="delete">
+  <label><input type="checkbox" name="delete"{{if .DeleteAfterDays}} checked{{end}}> Delete backups of repositories no longer on GitHub after</label>
+  <input name="days" type="number" min="1" max="36500" value="{{or .DeleteAfterDays 30}}" aria-label="Days until deletion"> days
+</div>
+<p class="muted small">Also applies to renamed repositories and ones your token can't access anymore.</p>
+{{end}}
+{{define "content"}}
+<div class="titlebar"><h1>Settings</h1>
+  {{if and .LastRun (eq .LastRun.Status "running")}}<form method="post" action="/stop"><button>Stop backup</button></form>
+  {{else if .Accounts}}<form method="post" action="/run"><button class="primary">Back up now</button></form>{{end}}</div>
+{{if .Error}}<p class="alert">{{.Error}}</p>{{end}}
+
+<div class="columns">
+<section>
+<h2>Schedule</h2>
+<form class="panel" method="post" action="/settings/schedule">
+  <div class="with-tip"><label for="schedule">Cron expression</label>
+    <button type="button" class="tip-button" popovertarget="cron-tip" aria-label="How to write a cron expression">?</button></div>
+  <div popover id="cron-tip" class="tip">
+    <p>Five values, separated by spaces:</p>
+    <table>
+      <tr><td>Minute</td><td class="mono">0-59</td></tr>
+      <tr><td>Hour</td><td class="mono">0-23</td></tr>
+      <tr><td>Day of month</td><td class="mono">1-31</td></tr>
+      <tr><td>Month</td><td class="mono">1-12</td></tr>
+      <tr><td>Day of week</td><td class="mono">0-6, 0 is Sunday</td></tr>
+    </table>
+    <p><code>*</code> means every, <code>*/6</code> every sixth, <code>1,15</code> both. For example, <code>0 2 * * *</code> runs every day at 02:00 and <code>0 */6 * * *</code> every 6 hours.</p>
+    <p>Leave it empty to only back up manually.</p>
+  </div>
+  <input id="schedule" name="schedule" value="{{.Schedule}}" list="presets" autocomplete="off" placeholder="Empty: only back up manually">
+  <datalist id="presets">
+    <option value="0 2 * * *">Every day at 02:00</option>
+    <option value="0 */6 * * *">Every 6 hours</option>
+    <option value="0 2 * * 0">Every Sunday at 02:00</option>
+    <option value="0 2 1 * *">First day of the month at 02:00</option>
+  </datalist>
+  <p class="muted small">{{if .Next.IsZero}}Nothing is scheduled{{else}}Next run: {{date .Next}}{{end}}</p>
+  <button class="primary">Save schedule</button>
+</form>
+
+</section>
+<section>
+<h2>Appearance</h2>
+<div class="panel">
+  <form method="post" action="/settings/appearance">
+    <span id="theme">Default theme</span>
+    <div class="choices" role="group" aria-labelledby="theme">
+      {{$theme := .Theme}}{{range .Themes}}<button name="theme" value="{{.Value}}" aria-pressed="{{eq .Value $theme}}">{{.Name}}</button>
+      {{end}}</div>
+  </form>
+  <form method="post" action="/settings/appearance">
+    <span id="accent">Accent color</span>
+    <div class="choices swatches" role="group" aria-labelledby="accent">
+      {{$accent := or .Accent .DefaultAccent}}{{range .Accents}}<button name="accent" value="{{.Value}}" aria-pressed="{{eq .Value $accent}}" aria-label="{{.Name}}" title="{{.Name}}"><svg width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="{{.Value}}"/></svg></button>
+      {{end}}</div>
+  </form>
+</div>
+
+</section>
+</div>
+
+<h2>Accounts</h2>
+{{range .Accounts}}
+<details class="panel account"{{if eq .ID $.Open}} open{{end}}>
+  <summary><strong>{{.Name}}</strong> <span class="muted">{{.Summary}}</span></summary>
+  <form method="post" action="/settings/account">
+    {{template "accountfields" .}}
+    <button class="primary">Save</button>
+  </form>
+  <details><summary>Remove</summary>
+    <form method="post" action="/settings/account/delete">
+      <input type="hidden" name="id" value="{{.ID}}">
+      <p class="small">Stops backing up {{.Name}} and forgets its token. Existing backups are kept.</p>
+      <button class="danger">Remove {{.Name}}</button>
+    </form>
+  </details>
+</details>
+{{end}}
+<details class="panel account"{{if or (eq .Open "new") (not .Accounts)}} open{{end}}>
+  <summary><strong>Add an account</strong></summary>
+  <form method="post" action="/settings/account">
+    {{template "accountfields" .New}}
+    <button class="primary">Add account</button>
+  </form>
+</details>
+{{end}}

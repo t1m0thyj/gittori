@@ -1,0 +1,14 @@
+{{define "content"}}{{$v := .V}}
+{{template "repohead" .}}
+<div class="toolbar">{{template "refform" .}}</div>
+<p class="crumbs">History of {{template "crumbs" .}}</p>
+<div class="scroll"><table><tbody>
+  {{range .Commits}}<tr>
+    <td><a href="/r/{{$v.Owner}}/{{$v.Name}}/commit/{{.SHA}}">{{or .Subject "(no message)"}}</a><div class="muted small">{{.Author}}</div></td>
+    <td class="mono nowrap secondary" title="{{date .Time}}">{{ago .Time}}</td>
+    <td class="nowrap secondary"><code>{{short .SHA}}</code></td>
+  </tr>{{else}}<tr><td>No commits</td></tr>{{end}}
+</tbody></table></div>
+<p class="pager">{{with .Newer}}<a href="{{$v.Link "commits" $v.Path}}&amp;page={{.}}">← Newer</a>{{end}}
+  {{with .Older}}<a href="{{$v.Link "commits" $v.Path}}&amp;page={{.}}">Older →</a>{{end}}</p>
+{{end}}

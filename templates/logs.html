@@ -1,0 +1,12 @@
+{{define "content"}}
+<div class="titlebar"><h1>Logs</h1></div>
+{{if .Runs}}
+<div class="scroll"><table>
+  <thead><tr><th>Started</th><th>Status</th><th>Trigger</th><th class="num">OK</th><th class="num">Failed</th></tr></thead>
+  <tbody>{{range .Runs}}<tr>
+    <td class="mono"><a href="/run/{{.ID}}">{{date .Start}}</a></td><td>{{template "status" .Status}}</td><td class="secondary">{{.Trigger}}</td>
+    <td class="mono num secondary">{{.OK}}</td><td class="mono num {{if .Failed}}bad{{else}}secondary{{end}}">{{.Failed}}</td>
+  </tr>{{end}}</tbody>
+</table></div>
+{{else}}<p class="muted">No backups have run yet</p>{{end}}
+{{end}}

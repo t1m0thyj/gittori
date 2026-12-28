@@ -1,0 +1,29 @@
+{{define "content"}}
+<div class="heading"><h1>Repos</h1>{{if .Total}}<span class="muted small">{{if or .Filtered (ne (len .Repos) .Total)}}Showing {{len .Repos}} of {{.Total}}{{else}}{{.Total}} {{if eq .Total 1}}repository{{else}}repositories{{end}}{{end}} · {{bytes .Size}}{{if .Problems}} · <span class="bad">{{.Problems}} failing</span>{{end}}</span>{{end}}</div>
+{{if not .Accounts}}<p class="notice">No accounts yet. <a href="/settings">Add a GitHub user, organization or team</a> to start backing up.</p>{{end}}
+<form class="inline filters" method="get">
+  <input type="hidden" name="filter" value="1">
+  <input type="search" name="q" value="{{.Query}}" placeholder="Find a repository" aria-label="Find a repository">
+  {{template "ownerpicker" .}}
+  {{range .Includes}}<label><input type="checkbox" name="{{.Name}}"{{if .On}} checked{{end}}> {{.Label}}</label>
+  {{end}}<button>Filter</button>
+  {{if .Filtered}}<a class="muted small" href="/">Clear filters</a>{{end}}
+</form>
+<script src="/static/filter.js"></script>
+{{if .Repos}}
+<div class="scroll"><table>
+  <thead><tr><th>Name</th><th>Last backup</th><th class="num">Size</th></tr></thead>
+  <tbody>
+  {{range .Repos}}<tr>
+    <td><a href="/r/{{.Owner}}/{{.Name}}"><span class="muted">{{.Owner}} /</span> {{.Name}}</a>
+      {{if .Private}}<span class="tag">private</span>{{end}}{{if .Fork}}<span class="tag">fork</span>{{end}}{{if .Archived}}<span class="tag">archived</span>{{end}}{{if .Missing}}<span class="tag status" title="No longer on GitHub, backup kept">not on GitHub</span>{{end}}
+      {{if .Description}}<div class="muted small">{{.Description}}</div>{{end}}
+      {{if .Error}}<div class="bad small">{{.Error}}</div>{{end}}</td>
+    <td class="mono nowrap secondary" title="{{date .LastSuccess}}">{{ago .LastSuccess}}</td>
+    <td class="mono num nowrap secondary">{{bytes .Size}}</td>
+  </tr>{{end}}
+  </tbody>
+</table></div>
+{{else}}<p class="muted">{{if .Filtered}}No repositories match{{else if .Total}}Only archived repositories{{else}}Nothing backed up yet{{end}}</p>{{end}}
+
+{{end}}
