@@ -671,6 +671,62 @@ func TestRefSettings(t *testing.T) {
 	}
 }
 
+func TestMetadataSurvivesLostSettings(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	kept, gone := f.repo("me", "kept", "private", "archived"), f.repo("me", "gone", "fork")
+	kept["description"] = "Line one\nline two"
+	f.repos["/user/repos"] = []map[string]any{kept, gone}
+	account := Account{ID: "1", Name: "me", Token: testToken, Forks: true, Archived: true}
+	f.accounts(account)
+	if run := f.run(); run.Status != RunOK {
+		t.Fatal(f.log(run))
+	}
+	dir := f.backup.RepoDir(Repo{Owner: "me", Name: "kept"})
+	if raw, _ := os.ReadFile(filepath.Join(dir, "description")); string(raw) != "Line one line two\n" {
+		t.Errorf("description: %q", raw)
+	}
+	if owner := f.git(dir, "config", "gitweb.owner"); owner != "me" {
+		t.Errorf("owner: %q", owner)
+	}
+
+	before := f.store.Get().Repos
+	os.MkdirAll(filepath.Join(f.backup.dataDir, "me", "not-a-repo.git"), 0o755)
+	os.MkdirAll(filepath.Join(f.backup.tmpDir(), "partial.git"), 0o755)
+	os.WriteFile(filepath.Join(f.backup.tmpDir(), "partial.git", "HEAD"), nil, 0o644)
+	f.store.Update(func(d *Data) error { *d = Data{Repos: map[string]Repo{}}; return nil })
+	f.backup.RestoreRepos()
+	after := f.store.Get().Repos
+	if len(after) != 2 {
+		t.Fatalf("restored %v", f.keys())
+	}
+	for key, r := range after {
+		b := before[key]
+		if r.Private != b.Private || r.Fork != b.Fork || r.Archived != b.Archived || r.Size == 0 ||
+			b.LastSuccess.Sub(r.LastSuccess).Abs() > time.Minute {
+			t.Errorf("restored %+v, want %+v", r, b)
+		}
+	}
+	if after["me/kept"].Description != "Line one line two" {
+		t.Errorf("restored description %q", after["me/kept"].Description)
+	}
+
+	// Found again on GitHub: belongs to the account. Not found: kept.
+	f.repos["/user/repos"] = []map[string]any{kept}
+	account.DeleteAfterDays = 1
+	f.accounts(account)
+	if run := f.run(); run.Status != RunOK {
+		t.Fatal(f.log(run))
+	}
+	repos := f.store.Get().Repos
+	if repos["me/kept"].Account != "1" || repos["me/gone"].Name != "gone" {
+		t.Errorf("after the next run: %+v", repos)
+	}
+	if _, err := os.Stat(f.backup.RepoDir(repos["me/gone"])); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestDefaultToken(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

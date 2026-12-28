@@ -47,6 +47,7 @@ func main() {
 	backup := NewBackup(ctx, store, NewGitHub(env("GITHUB_API_URL", "https://api.github.com")), dataDir, logDir)
 	backup.defaultToken = strings.TrimSpace(os.Getenv("GITHUB_TOKEN"))
 	os.Unsetenv("GITHUB_TOKEN") // git processes don't need to see it
+	backup.RestoreRepos()
 	go backup.RunSchedule()
 
 	server := &http.Server{

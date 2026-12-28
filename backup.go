@@ -390,6 +390,9 @@ func (b *Backup) backupRepo(ctx context.Context, a Account, item backupItem, out
 	if errors.Is(err, errNoWiki) || errors.Is(ctx.Err(), context.Canceled) {
 		return err
 	}
+	if err == nil {
+		err = saveMetadata(ctx, b.RepoDir(repo), repo, out)
+	}
 	size := dirSize(b.RepoDir(repo))
 	b.update(func(d *Data) {
 		old := d.Repos[repo.Key()]
