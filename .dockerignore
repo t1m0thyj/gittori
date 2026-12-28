@@ -1,0 +1,9 @@
+*
+!*.go
+!go.mod
+!go.sum
+!templates
+!static
+!LICENSE
+!NOTICE
+*_test.go

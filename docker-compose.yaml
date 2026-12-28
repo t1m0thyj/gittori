@@ -1,0 +1,24 @@
+# Settings are in .env, see .env.example
+services:
+  gittori:
+    container_name: gittori
+    build: .
+    user: "${UID:-1000}:${GID:-1000}" # Must be able to write to both volumes
+    ports:
+      - "${PORT:-8181}:8080"
+    environment:
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-} # No login if empty
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-} # Optional, for accounts without their own token
+      TZ: ${TZ:-America/New_York} # For the schedule and logs
+    volumes:
+      - ./config:/config # Settings (including tokens) and logs
+      - ${BACKUP_DIR:-/volume1/Backups/gittori}:/data # Git mirrors
+    healthcheck:
+      # Unhealthy if the last backup failed. Use /healthz to only check that the dashboard is up.
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz/backup"]
+      interval: 10m
+      timeout: 5s
+      retries: 2
+      start_period: 20s
+      start_interval: 5s
+    restart: unless-stopped
