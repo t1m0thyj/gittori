@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -28,6 +30,7 @@ type fixture struct {
 	store    *Store
 	backup   *Backup
 	web      http.Handler
+	handle   http.HandlerFunc // For /repos/
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -45,6 +48,10 @@ func newFixture(t *testing.T) *fixture {
 			return
 		case "/users/org":
 			fmt.Fprint(w, `{"login":"org","type":"Organization"}`)
+			return
+		}
+		if f.handle != nil && strings.HasPrefix(r.URL.Path, "/repos/") {
+			f.handle(w, r)
 			return
 		}
 		repos, ok := f.repos[r.URL.Path]
@@ -727,6 +734,194 @@ func TestMetadataSurvivesLostSettings(t *testing.T) {
 	}
 }
 
+func TestIssues(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	post := func(id, second int, extra map[string]any) map[string]any {
+		at := time.Date(2024, 1, 1, 0, 0, second, 0, time.UTC)
+		p := map[string]any{"id": id, "number": id, "state": "open", "title": fmt.Sprint("Title ", id), "body": fmt.Sprint("body ", id),
+			"user": map[string]any{"login": "ann"}, "created_at": at, "updated_at": at, "extra": "kept"}
+		maps.Copy(p, extra)
+		return p
+	}
+	const api = "/repos/me/a"
+	lists := map[string][]map[string]any{
+		// 2 and 3 were updated in the same second
+		api + "/issues": {post(1, 1, map[string]any{"body": "<script>alert(3)</script>", "labels": []any{map[string]any{"name": "bug"}}}),
+			post(2, 2, map[string]any{"state": "closed", "user": nil}),
+			post(3, 2, map[string]any{"state": "closed", "pull_request": map[string]any{"merged_at": "2024-01-02T00:00:00Z"}}),
+			post(4, 4, nil)},
+		api + "/issues/comments": {post(11, 5, map[string]any{"issue_url": "https://x/issues/1"}), post(12, 6, map[string]any{"issue_url": "https://x/issues/1"})},
+		api + "/pulls/comments":  {post(21, 7, map[string]any{"pull_request_url": "https://x/pulls/3", "path": "main.go", "diff_hunk": "@@ -1 +1 @@\n+new"})},
+		api + "/pulls/3/reviews": {
+			{"id": 31, "state": "APPROVED", "body": "", "user": map[string]any{"login": "bob"}, "submitted_at": "2024-01-01T01:00:00Z"},
+			{"id": 32, "state": "COMMENTED", "body": "", "user": map[string]any{"login": "silent"}, "submitted_at": "2024-01-01T02:00:00Z"}},
+	}
+	var mu sync.Mutex
+	requests := map[string]int{}
+	limited, broken := false, ""
+	f.handle = func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		requests[r.URL.Path]++
+		if !limited {
+			limited = true
+			w.Header().Set("Retry-After", "0")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		list, ok := lists[r.URL.Path]
+		if !ok || r.URL.Path == broken {
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"message":"Resource not accessible by personal access token"}`)
+			return
+		}
+		if since, err := time.Parse(time.RFC3339, r.FormValue("since")); err == nil {
+			list = slices.Clone(list)
+			list = slices.DeleteFunc(list, func(p map[string]any) bool { return p["updated_at"].(time.Time).Before(since) })
+		}
+		page := 1 // One entry per page
+		fmt.Sscan(r.FormValue("page"), &page)
+		if page < len(list) {
+			q := r.URL.Query()
+			q.Set("page", fmt.Sprint(page+1))
+			w.Header().Set("Link", fmt.Sprintf(`<http://%s%s?%s>; rel="next"`, r.Host, r.URL.Path, q.Encode()))
+		}
+		json.NewEncoder(w).Encode(list[min(page-1, len(list)):min(page, len(list))])
+	}
+	f.repos["/user/repos"] = []map[string]any{f.repo("me", "a")}
+	account := Account{ID: "1", Name: "me", Token: testToken}
+	f.accounts(account)
+	f.run()
+	if len(requests) != 0 || strings.Contains(f.request("GET", "/r/me/a", nil).Body.String(), "/r/me/a/issues") {
+		t.Fatal("issues backed up although the setting is off")
+	}
+
+	nav := func() bool {
+		return strings.Contains(f.request("GET", "/", nil).Body.String(), `<a href="/issues"`)
+	}
+	if nav() {
+		t.Error("Issues shown in the header without any")
+	}
+
+	// A failure is shown, keeps the progress and doesn't affect the repository
+	account.Issues, account.PullRequests = true, true
+	f.accounts(account)
+	if !nav() {
+		t.Error("Issues not shown in the header")
+	}
+	broken = api + "/pulls/comments"
+	run := f.run()
+	if repo := f.store.Get().Repos["me/a"]; run.OK != 0 || run.Failed != 1 || !strings.Contains(repo.Error, "not accessible") || repo.LastSuccess.IsZero() {
+		t.Errorf("%+v %+v", run, repo)
+	}
+	if !strings.Contains(f.log(run), "request limit") {
+		t.Error("did not wait for the request limit")
+	}
+	broken = ""
+	if run := f.run(); run.Status != RunOK || run.OK != 1 || f.store.Get().Repos["me/a"].Error != "" {
+		t.Fatal(f.log(run))
+	}
+	if log := f.log(f.run()); strings.Contains(log, "new or changed") {
+		t.Errorf("nothing changed: %s", log)
+	}
+	if n := requests[api+"/pulls/3/reviews"]; n != 2 { // Two pages
+		t.Errorf("reviews of an unchanged pull request were requested %d times", n)
+	}
+
+	get := func(path string, want ...string) string {
+		t.Helper()
+		w := f.request("GET", path, nil)
+		body := w.Body.String()
+		for _, text := range want {
+			if w.Code != 200 || !strings.Contains(body, text) {
+				t.Errorf("%s: %d, no %q in %s", path, w.Code, text, body)
+			}
+		}
+		return body
+	}
+	get("/r/me/a", `href="/r/me/a/issues"`)
+	if body := get("/r/me/a/issues", "Title 1", "Title 4", "Showing 2 of 4"); strings.Contains(body, "Title 2") || strings.Contains(body, "Clear filters") {
+		t.Error("closed issues shown by default")
+	}
+	get("/r/me/a/issues?filter=1&issues=on&pulls=on&open=on&closed=on", "Title 1", "Title 2", "Title 3", "Title 4", "merged", "pull request", "bug", "deleted user")
+	if body := get("/r/me/a/issues?filter=1&issues=on&pulls=on&closed=on&q=title", "Title 2", "Title 3", "Showing 2 of 4"); strings.Contains(body, "Title 1") {
+		t.Error("open issue shown")
+	}
+	get("/r/me/a/issues?page=99", "Title 1")
+	if body := get("/issues", "Title 1", "me/a", `href="/r/me/a/issues/4"`); strings.Index(body, "Title 4") > strings.Index(body, "Title 1") {
+		t.Error("newest issue not first")
+	}
+	get("/issues?q=ME/A", "Showing 2 of 4", "Clear filters")
+	f.store.Update(func(d *Data) error { d.Accounts[0].Issues, d.Accounts[0].PullRequests = false, false; return nil })
+	if !nav() {
+		t.Error("saved issues hidden after turning the setting off")
+	}
+	f.accounts(account)
+	if body := get("/r/me/a/issues/1", "&lt;script&gt;alert(3)", "body 11", "body 12"); strings.Contains(body, "<script>alert") {
+		t.Error("issue text not escaped")
+	}
+	if body := get("/r/me/a/issues/3", "bob", "approved", "main.go", "&#43;new", "body 21"); strings.Contains(body, "silent") {
+		t.Error("empty review shown")
+	}
+	for _, path := range []string{"/r/me/a/issues/99", "/r/me/a/issues/index", "/r/me/a/issues/-1", "/r/me/b/issues"} {
+		if w := f.request("GET", path, nil); w.Code != 404 {
+			t.Errorf("%s: %d", path, w.Code)
+		}
+	}
+	if raw, _ := os.ReadFile(issuePath(f.backup.IssuesDir(Repo{Owner: "me", Name: "a"}), 1)); !strings.Contains(string(raw), `"extra": "kept"`) {
+		t.Errorf("GitHub's data was not kept as is: %s", raw)
+	}
+
+	if body := get("/issues?filter=1&pulls=on&open=on&closed=on", "Title 3", "Showing 1 of 4"); strings.Contains(body, "Title 1") {
+		t.Error("issue shown although only pull requests are ticked")
+	}
+
+	// Changes replace the old version
+	lists[api+"/issues"] = append(lists[api+"/issues"][1:], post(1, 9, map[string]any{"title": "Renamed", "state": "closed"}))
+	lists[api+"/issues/comments"] = append(lists[api+"/issues/comments"][1:], post(11, 10, map[string]any{"issue_url": "https://x/issues/1", "body": "edited"}))
+	if run := f.run(); run.Status != RunOK {
+		t.Fatal(f.log(run))
+	}
+	if body := get("/r/me/a/issues/1", "Renamed", "closed", "edited", "body 12"); strings.Contains(body, "body 11") {
+		t.Error("old comment still there")
+	}
+
+	// Only one kind, then the other one added later
+	lists[api+"/issues/comments"] = append(lists[api+"/issues/comments"],
+		post(13, 11, map[string]any{"issue_url": "https://x/issues/3", "html_url": "https://github.com/me/a/pull/3#issuecomment-13"}))
+	os.RemoveAll(f.backup.IssuesDir(Repo{Owner: "me", Name: "a"}))
+	account.PullRequests = false
+	f.accounts(account)
+	f.run()
+	if body := get("/r/me/a/issues?filter=1&issues=on&pulls=on&open=on&closed=on", "Title 2", "Title 4"); strings.Contains(body, "Title 3") || f.store.Get().Repos["me/a"].Issues != 3 {
+		t.Error("pull request backed up although only issues are on")
+	}
+	if _, err := os.Stat(issuePath(f.backup.IssuesDir(Repo{Owner: "me", Name: "a"}), 3)); err == nil {
+		t.Error("comment of a pull request saved")
+	}
+	account.PullRequests = true
+	f.accounts(account)
+	f.run()
+	get("/r/me/a/issues/3", "Title 3", "body 13", "body 21", "approved")
+
+	// Deleted together with the repository
+	account.DeleteAfterDays = 1
+	f.accounts(account)
+	f.repos["/user/repos"] = []map[string]any{}
+	f.run()
+	f.store.Update(func(d *Data) error {
+		r := d.Repos["me/a"]
+		r.MissingSince = time.Now().AddDate(0, 0, -2)
+		d.Repos["me/a"] = r
+		return nil
+	})
+	f.run()
+	if _, err := os.Stat(f.backup.IssuesDir(Repo{Owner: "me", Name: "a"})); !os.IsNotExist(err) {
+		t.Error("issues of a deleted backup were kept")
+	}
+}
+
 func TestKeepsOverwrittenHistory(t *testing.T) {
 	t.Parallel()
 	for _, refs := range []string{RefsAll, RefsBranches, RefsDefault} {
@@ -918,10 +1113,15 @@ func TestOwnerPicker(t *testing.T) {
 	f := newFixture(t)
 	add := func(owner, name string) {
 		f.store.Update(func(d *Data) error {
-			r := Repo{Owner: owner, Name: name}
+			r := Repo{Owner: owner, Name: name, Issues: 1}
 			d.Repos[r.Key()] = r
 			return nil
 		})
+		dir := f.backup.IssuesDir(Repo{Owner: owner, Name: name})
+		os.MkdirAll(dir, 0o755)
+		if err := writeJSON(filepath.Join(dir, "index.json"), issueIndex{List: map[int]Issue{1: {Number: 1, Title: "about " + name, State: "open"}}}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	get := func(path string) string { return f.request("GET", path, nil).Body.String() }
 	add("me", "mine")
@@ -935,7 +1135,7 @@ func TestOwnerPicker(t *testing.T) {
 		d.Repos["me/mine"] = r
 		return nil
 	})
-	for _, path := range []string{"/"} {
+	for _, path := range []string{"/", "/issues"} {
 		if body := get(path); !strings.Contains(body, "/r/me/mine") || !strings.Contains(body, "/r/work/theirs") {
 			t.Errorf("%s: not everything shown by default", path)
 		}
@@ -950,6 +1150,18 @@ func TestOwnerPicker(t *testing.T) {
 		if body := get(path + "?owner=gone"); !strings.Contains(body, "/r/me/mine") {
 			t.Errorf("%s: nothing shown for an unknown owner", path)
 		}
+	}
+	f.store.Update(func(d *Data) error {
+		r := d.Repos["work/theirs"]
+		r.Archived = true
+		d.Repos["work/theirs"] = r
+		return nil
+	})
+	if body := get("/issues"); strings.Contains(body, "about theirs") || !strings.Contains(body, "about mine") {
+		t.Error("issues of an archived repository are listed")
+	}
+	if body := get("/issues"); strings.Contains(body, `name="owner"`) {
+		t.Error("picker offers an account without listed issues")
 	}
 }
 

@@ -132,6 +132,11 @@ button.danger { color: var(--bad); }
 [data-theme=light] .sun, [data-theme=dark] .moon { display: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+.post { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 20px 16px; margin-top: 16px; }
+.post p { margin: 0 0 8px; }
+.post strong { font-weight: 500; color: var(--text); }
+.post .code { margin-bottom: 12px; padding: 8px 12px; border-radius: 8px; background: var(--bg); }
+.post .body { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .log, .code { margin: 0; padding: 16px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; tab-size: 4; }
 .log { white-space: pre-wrap; overflow-wrap: anywhere; }

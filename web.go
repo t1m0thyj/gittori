@@ -32,6 +32,7 @@ const (
 	viewLimit      = 1 << 20   // Larger files and diffs are cut off
 	highlightLimit = 256 << 10 // Coloring larger files would stall the browser
 	commitsPerPage = 50
+	issuesPerPage  = 50
 	maxDeleteDays  = 36500
 	defaultAccent  = "#6d4bc3" // Also in style.css
 )
@@ -44,13 +45,14 @@ type Web struct {
 
 func NewWeb(store *Store, backup *Backup, password string) http.Handler {
 	w := &Web{store: store, backup: backup, pages: map[string]*template.Template{}}
-	for _, page := range []string{"repos", "logs", "settings", "run", "tree", "blob", "commits", "commit", "error"} {
+	for _, page := range []string{"repos", "logs", "settings", "run", "tree", "blob", "commits", "commit", "issues", "issue", "error"} {
 		w.pages[page] = template.Must(template.New("layout.html").Funcs(funcs).
 			ParseFS(assets, "templates/layout.html", "templates/"+page+".html"))
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", w.repos)
+	mux.HandleFunc("GET /issues", w.issues)
 	mux.HandleFunc("GET /logs", w.logs)
 	mux.HandleFunc("GET /settings", w.settings)
 	mux.HandleFunc("POST /settings/schedule", w.saveSchedule)
@@ -64,6 +66,8 @@ func NewWeb(store *Store, backup *Backup, password string) http.Handler {
 	mux.HandleFunc("GET /r/{owner}/{name}", w.browse)
 	mux.HandleFunc("GET /r/{owner}/{name}/commits", w.commits)
 	mux.HandleFunc("GET /r/{owner}/{name}/commit/{sha}", w.commit)
+	mux.HandleFunc("GET /r/{owner}/{name}/issues", w.issues)
+	mux.HandleFunc("GET /r/{owner}/{name}/issues/{number}", w.issue)
 	mux.HandleFunc("GET /r/{owner}/{name}/raw", w.raw)
 	mux.HandleFunc("GET /r/{owner}/{name}/zip", w.zip)
 	mux.Handle("GET /static/", http.FileServerFS(assets))
@@ -169,6 +173,8 @@ func (w *Web) render(rw http.ResponseWriter, status int, page string, data map[s
 	switch page { // Highlighted in the navigation
 	case "settings", "error":
 		data["Nav"] = page
+	case "issues", "issue":
+		data["Nav"] = "issues"
 	case "logs", "run":
 		data["Nav"] = "logs"
 	default:
@@ -176,6 +182,7 @@ func (w *Web) render(rw http.ResponseWriter, status int, page string, data map[s
 	}
 	settings := w.store.Get()
 	data["Accent"], data["Theme"] = settings.Accent, settings.Theme
+	data["ShowIssues"] = settings.hasIssues()
 	if n := len(settings.Runs); n > 0 {
 		data["LastRun"] = &settings.Runs[n-1]
 	}
@@ -442,13 +449,15 @@ var accountName = regexp.MustCompile(`^[A-Za-z0-9_-]+(/[A-Za-z0-9._-]+)?$`)
 
 func (w *Web) saveAccount(rw http.ResponseWriter, r *http.Request) {
 	a := Account{
-		ID:       r.FormValue("id"),
-		Name:     strings.TrimSpace(r.FormValue("name")),
-		Token:    strings.TrimSpace(r.FormValue("token")),
-		Forks:    r.FormValue("forks") != "",
-		Archived: r.FormValue("archived") != "",
-		Wikis:    r.FormValue("wikis") != "",
-		Exclude:  strings.FieldsFunc(r.FormValue("exclude"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' || c == '\r' }),
+		ID:           r.FormValue("id"),
+		Name:         strings.TrimSpace(r.FormValue("name")),
+		Token:        strings.TrimSpace(r.FormValue("token")),
+		Forks:        r.FormValue("forks") != "",
+		Archived:     r.FormValue("archived") != "",
+		Wikis:        r.FormValue("wikis") != "",
+		Issues:       r.FormValue("issues") != "",
+		PullRequests: r.FormValue("pulls") != "",
+		Exclude:      strings.FieldsFunc(r.FormValue("exclude"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' || c == '\r' }),
 	}
 	switch refs := r.FormValue("refs"); refs {
 	case RefsBranches, RefsDefault:
@@ -664,6 +673,112 @@ func (w *Web) commit(rw http.ResponseWriter, r *http.Request) {
 	}
 	w.render(rw, http.StatusOK, "commit", map[string]any{"Title": "Commit " + sha[:8], "V": v, "SHA": sha,
 		"Truncated": truncated, "Lines": diffLines(string(diff))})
+}
+
+type issueRow struct {
+	Repo Repo
+	Issue
+}
+
+// issues lists those of one repository, or of all that are not archived.
+func (w *Web) issues(rw http.ResponseWriter, r *http.Request) {
+	page := map[string]any{"Title": "Issues"}
+	var repos []Repo
+	if r.PathValue("name") != "" {
+		v, err := w.open(r)
+		if v.Dir == "" { // Fine without any branches
+			w.fail(rw, err)
+			return
+		}
+		page["Title"], page["V"] = "Issues · "+v.Key(), v
+		repos = []Repo{v.Repo}
+	} else {
+		for _, repo := range w.store.Get().Repos {
+			if repo.Issues > 0 && !repo.Archived {
+				repos = append(repos, repo)
+			}
+		}
+	}
+	var all []issueRow
+	for _, repo := range repos {
+		issues, err := w.backup.ListIssues(repo)
+		if err != nil && (len(repos) == 1 || !errors.Is(err, errNotFound)) {
+			w.fail(rw, err)
+			return
+		}
+		for _, issue := range issues {
+			all = append(all, issueRow{repo, issue})
+		}
+	}
+	slices.SortFunc(all, func(a, b issueRow) int {
+		return cmp.Or(b.Created.Compare(a.Created), b.Number-a.Number, cmp.Compare(a.Repo.Key(), b.Repo.Key()))
+	})
+	query := strings.TrimSpace(r.FormValue("q"))
+	includes := []include{{"issues", "Issues", true}, {"pulls", "Pull requests", true}, {"open", "Open", true}, {"closed", "Closed", false}}
+	defaults := slices.Clone(includes)
+	if r.FormValue("filter") != "" {
+		for i := range includes {
+			includes[i].On = r.FormValue(includes[i].Name) != ""
+		}
+	}
+	owners := ownersOf(repos)
+	owner := pickedOwner(r, owners)
+	var issues []issueRow
+	for _, issue := range all {
+		kind, state := includes[0], includes[3]
+		if issue.PR {
+			kind = includes[1]
+		}
+		if issue.State == "open" {
+			state = includes[2]
+		}
+		text := issue.Title
+		if page["V"] == nil {
+			text += " " + issue.Repo.Key()
+		}
+		if kind.On && state.On && (owner == "" || issue.Repo.Owner == owner) && strings.Contains(strings.ToLower(text), strings.ToLower(query)) {
+			issues = append(issues, issue)
+		}
+	}
+	count := len(issues)
+	last := max(count-1, 0)/issuesPerPage + 1
+	pageNumber, _ := strconv.Atoi(r.FormValue("page"))
+	pageNumber = min(max(pageNumber, 1), last)
+	link := func(page int) string {
+		q := r.URL.Query()
+		q.Set("page", strconv.Itoa(page))
+		return "?" + q.Encode()
+	}
+	page["Query"], page["Includes"], page["Count"], page["Total"] = query, includes, count, len(all)
+	page["Issues"] = issues[(pageNumber-1)*issuesPerPage : min(pageNumber*issuesPerPage, count)]
+	page["Owners"], page["Owner"] = owners, owner
+	page["Filtered"] = query != "" || owner != "" || !slices.Equal(includes, defaults)
+	if pageNumber > 1 {
+		page["Newer"] = link(pageNumber - 1)
+	}
+	if pageNumber < last {
+		page["Older"] = link(pageNumber + 1)
+	}
+	w.render(rw, http.StatusOK, "issues", page)
+}
+
+func (w *Web) issue(rw http.ResponseWriter, r *http.Request) {
+	v, err := w.open(r)
+	if v.Dir == "" {
+		w.fail(rw, err)
+		return
+	}
+	number, err := strconv.Atoi(r.PathValue("number"))
+	if err != nil {
+		w.fail(rw, errNotFound)
+		return
+	}
+	issue, link, posts, err := w.backup.ReadIssue(v.Repo, number)
+	if err != nil {
+		w.fail(rw, err)
+		return
+	}
+	w.render(rw, http.StatusOK, "issue", map[string]any{"Title": issue.Title, "V": v, "Issue": issue, "Link": link, "Posts": posts})
 }
 
 // imageType returns "" for anything that isn't safe to show inline.

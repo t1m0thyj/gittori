@@ -19,6 +19,7 @@
     <a class="brand" href="/"><img src="/static/icon.svg" width="28" height="28" alt="">Gittori</a>
     <nav>
       <a href="/"{{if eq .Nav "repos"}} aria-current="page"{{end}}>Repos</a>
+      {{if .ShowIssues}}<a href="/issues"{{if eq .Nav "issues"}} aria-current="page"{{end}}>Issues</a>{{end}}
       <a href="/logs"{{if eq .Nav "logs"}} aria-current="page"{{end}}>Logs</a>
       <a href="/settings"{{if eq .Nav "settings"}} aria-current="page"{{end}}>Settings</a>
     </nav>

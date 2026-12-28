@@ -1,9 +1,9 @@
 {{define "content"}}{{$v := .V}}
 {{template "repohead" .}}
-{{if .Empty}}<p class="notice">This repository has no branches or tags.</p>{{else}}
+{{if .Empty}}<p class="notice">This repository has no branches or tags.</p>{{if $v.Issues}}<p><a href="/r/{{$v.Owner}}/{{$v.Name}}/issues">Issues</a></p>{{end}}{{else}}
 <div class="toolbar">
   {{template "refform" .}}
-  <span class="links"><a href="{{$v.Link "commits" $v.Path}}">History</a> <a href="{{$v.Link "zip" ""}}">Download ZIP</a></span>
+  <span class="links">{{if $v.Issues}}<a href="/r/{{$v.Owner}}/{{$v.Name}}/issues">Issues</a> {{end}}<a href="{{$v.Link "commits" $v.Path}}">History</a> <a href="{{$v.Link "zip" ""}}">Download ZIP</a></span>
 </div>
 {{if $v.Path}}<p class="crumbs">{{template "crumbs" .}}</p>{{end}}
 {{with .Latest}}<p class="small"><a href="/r/{{$v.Owner}}/{{$v.Name}}/commit/{{.SHA}}"><code>{{short .SHA}}</code></a> {{.Subject}} <span class="muted">{{.Author}}, {{ago .Time}}</span></p>{{end}}

@@ -22,6 +22,8 @@ type Account struct {
 	Forks           bool     `json:"forks"`
 	Archived        bool     `json:"archived"`
 	Wikis           bool     `json:"wikis"`
+	Issues          bool     `json:"issues,omitempty"`
+	PullRequests    bool     `json:"pull_requests,omitempty"`
 	Exclude         []string `json:"exclude,omitempty"`
 	Refs            string   `json:"refs,omitempty"`
 	// Days until backups of repositories missing from GitHub are deleted, 0 to keep them
@@ -34,7 +36,7 @@ func (a Account) Summary() string {
 	for _, option := range []struct {
 		on   bool
 		name string
-	}{{a.Forks, "forks"}, {a.Archived, "archived"}, {a.Wikis, "wikis"}} {
+	}{{a.Forks, "forks"}, {a.Archived, "archived"}, {a.Wikis, "wikis"}, {a.Issues, "issues"}, {a.PullRequests, "pull requests"}} {
 		if option.on {
 			with = append(with, option.name)
 		}
@@ -77,6 +79,7 @@ type Repo struct {
 	LastCheck    time.Time `json:"last_check,omitzero"` // Last successful integrity check
 	Error        string    `json:"error,omitempty"`
 	Size         int64     `json:"size,omitempty"`
+	Issues       int       `json:"issues,omitempty"` // Number of saved issues and pull requests
 }
 
 func (r Repo) Key() string { return r.Owner + "/" + r.Name }
@@ -142,6 +145,19 @@ func OpenStore(path string) (*Store, error) {
 		}
 	}
 	return s, s.Update(func(*Data) error { return nil })
+}
+
+// hasIssues reports whether issues are backed up, or were before.
+func (d Data) hasIssues() bool {
+	if slices.ContainsFunc(d.Accounts, func(a Account) bool { return a.Issues || a.PullRequests }) {
+		return true
+	}
+	for _, repo := range d.Repos {
+		if repo.Issues > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (d Data) owners() []string { return ownersOf(slices.Collect(maps.Values(d.Repos))) }

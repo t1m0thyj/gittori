@@ -20,6 +20,8 @@
   <label><input type="checkbox" name="forks"{{if .Forks}} checked{{end}}> Forks</label>
   <label><input type="checkbox" name="archived"{{if .Archived}} checked{{end}}> Archived</label>
   <label><input type="checkbox" name="wikis"{{if .Wikis}} checked{{end}}> Wikis</label>
+  <label><input type="checkbox" name="issues"{{if .Issues}} checked{{end}}> Issues</label>
+  <label><input type="checkbox" name="pulls"{{if .PullRequests}} checked{{end}}> Pull requests</label>
 </div>
 <div class="delete">
   <label><input type="checkbox" name="delete"{{if .DeleteAfterDays}} checked{{end}}> Delete backups of repositories no longer on GitHub after</label>

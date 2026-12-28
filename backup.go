@@ -182,6 +182,11 @@ func (b *Backup) run(ctx context.Context, run Run, out *runLog) {
 		out.Error("No accounts configured, add one under Settings")
 		run.Failed++
 	}
+	type issueItem struct {
+		account Account
+		repo    Repo
+	}
+	var withIssues []issueItem
 	done := map[string]bool{}
 	succeeded, failed := map[string]bool{}, map[string]bool{}
 	fail := func(key string, err error) {
@@ -240,7 +245,30 @@ func (b *Backup) run(ctx context.Context, run Run, out *runLog) {
 				succeeded[item.repo.Key()] = true
 				run.OK++
 			}
+			if (account.Issues || account.PullRequests) && !item.wiki && ctx.Err() == nil {
+				withIssues = append(withIssues, issueItem{account, item.repo})
+			}
 			save()
+		}
+	}
+
+	// After all repositories, as this may have to wait for GitHub's request limit
+	for _, item := range withIssues {
+		err := b.backupIssues(ctx, item.account, item.repo, out)
+		if ctx.Err() != nil {
+			break
+		}
+		size, issues := b.diskSize(item.repo), b.countIssues(item.repo)
+		b.update(func(d *Data) {
+			repo := d.Repos[item.repo.Key()]
+			repo.Size, repo.Issues = size, issues
+			if err != nil && repo.Error == "" {
+				repo.Error = "issues: " + err.Error()
+			}
+			d.Repos[item.repo.Key()] = repo
+		})
+		if err != nil {
+			fail(item.repo.Key(), fmt.Errorf("issues: %w", err))
 		}
 	}
 
@@ -360,7 +388,7 @@ func (b *Backup) deleteMissing(listed map[string]bool, out *runLog) (failed int)
 			continue
 		}
 		dir := b.RepoDir(repo)
-		if err := os.RemoveAll(dir); err != nil {
+		if err := cmp.Or(os.RemoveAll(b.IssuesDir(repo)), os.RemoveAll(dir)); err != nil {
 			out.Error("%s: could not delete the backup: %v", key, err)
 			failed++
 			continue
@@ -408,10 +436,10 @@ func (b *Backup) backupRepo(ctx context.Context, a Account, item backupItem, out
 	if err == nil {
 		err = saveMetadata(ctx, b.RepoDir(repo), repo, out)
 	}
-	size := dirSize(b.RepoDir(repo))
+	size := b.diskSize(repo)
 	b.update(func(d *Data) {
 		old := d.Repos[repo.Key()]
-		repo.LastSuccess, repo.LastCheck, repo.Size = old.LastSuccess, old.LastCheck, size
+		repo.LastSuccess, repo.LastCheck, repo.Issues, repo.Size = old.LastSuccess, old.LastCheck, old.Issues, size
 		if err != nil {
 			repo.Error = err.Error()
 		} else {

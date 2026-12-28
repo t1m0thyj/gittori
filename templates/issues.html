@@ -1,0 +1,29 @@
+{{define "issuecount"}}{{if or .Filtered (ne .Count .Total)}}<span class="muted small">Showing {{.Count}} of {{.Total}}</span>{{end}}{{end}}
+{{define "content"}}{{$all := not .V}}
+{{if $all}}<div class="heading"><h1>Issues</h1>{{template "issuecount" .}}</div>{{else}}{{template "repohead" .}}{{end}}
+<form class="inline filters" method="get">
+  <input type="hidden" name="filter" value="1">
+  <input type="search" name="q" value="{{.Query}}" placeholder="{{if $all}}Title or repository{{else}}Find by title{{end}}" aria-label="Find an issue">
+  {{template "ownerpicker" .}}
+  {{range .Includes}}<label><input type="checkbox" name="{{.Name}}"{{if .On}} checked{{end}}> {{.Label}}</label>
+  {{end}}<button>Filter</button>
+  {{if not $all}}{{template "issuecount" .}}{{end}}
+  {{if .Filtered}}<a class="muted small" href="?">Clear filters</a>{{end}}
+</form>
+<script src="/static/filter.js"></script>
+{{if .Issues}}
+<div class="scroll"><table>
+  <thead><tr><th>Issue</th><th class="num wide">Comments</th><th>Opened</th></tr></thead>
+  <tbody>
+  {{range .Issues}}<tr>
+    <td><a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/issues/{{.Number}}">{{.Title}}</a>{{if .PR}}<span class="tag">pull request</span>{{end}}
+      <div class="muted small">{{if $all}}<a href="/r/{{.Repo.Owner}}/{{.Repo.Name}}/issues">{{.Repo.Key}}</a> {{end}}#{{.Number}} by {{or .Author "deleted user"}}{{if ne .State "open"}} · {{.State}}{{end}}{{with .Labels}} · {{join . ", "}}{{end}}</div></td>
+    <td class="mono num secondary wide">{{.Comments}}</td>
+    <td class="mono nowrap secondary" title="{{date .Created}}">{{ago .Created}}</td>
+  </tr>{{end}}
+  </tbody>
+</table></div>
+{{else}}<p class="muted">{{if .Filtered}}No issues match{{else if .Total}}Nothing open{{else}}No issues or pull requests saved yet{{end}}</p>{{end}}
+<p class="pager">{{with .Newer}}<a href="{{.}}">← Newer</a>{{end}}
+  {{with .Older}}<a href="{{.}}">Older →</a>{{end}}</p>
+{{end}}

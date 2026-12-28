@@ -67,7 +67,7 @@ func (b *Backup) RestoreRepos() {
 		r.Private = config["gittori.private"] == "true"
 		r.Fork = config["gittori.fork"] == "true"
 		r.Archived = config["gittori.archived"] == "true"
-		r.Size = dirSize(b.RepoDir(r))
+		r.Size, r.Issues = b.diskSize(r), b.countIssues(r)
 		repos[r.Key()] = r
 	}
 	if len(repos) > 0 {
