@@ -6,7 +6,7 @@
 <article class="post">
   <p class="small secondary"><strong>{{or .Author "deleted user"}}</strong> {{.Action}}{{with .Path}} <code>{{.}}</code>{{end}} <span class="muted" title="{{date .Time}}">{{ago .Time}}</span></p>
   {{with .Hunk}}<pre class="code diff">{{range .}}<span{{with .Class}} class="{{.}}"{{end}}>{{.Text}}</span>{{end}}</pre>{{end}}
-  {{if .Body}}<div class="body">{{.Body}}</div>{{else if eq .Action "opened"}}<div class="muted">No description</div>{{end}}
+  {{if .Body}}<div class="body">{{markdown .Body}}</div>{{else if eq .Action "opened"}}<div class="muted">No description</div>{{end}}
 </article>
 {{end}}
 {{end}}

@@ -4,9 +4,9 @@ This product includes highlight.js (https://highlightjs.org) 11.13.0, the files
 in static/highlight-11.13.0, licensed under the BSD 3-Clause License
 (static/highlight-11.13.0/LICENSE).
 
-The compiled program also includes cron (https://github.com/robfig/cron),
-licensed under the MIT License, and Go's standard library (https://go.dev),
-licensed under the BSD 3-Clause License. The container image has their license
-texts in /usr/share/licenses/gittori.
+The compiled program also includes cron (https://github.com/robfig/cron) and
+goldmark (https://github.com/yuin/goldmark), licensed under the MIT License, and
+Go's standard library (https://go.dev), licensed under the BSD 3-Clause License.
+The container image has their license texts in /usr/share/licenses/gittori.
 
 Gittori isn't made or endorsed by GitHub.

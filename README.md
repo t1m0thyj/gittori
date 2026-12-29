@@ -61,7 +61,7 @@ Tick **Issues** or **Pull requests** for an account to also save their text, com
 - They are stored next to each repository in `<name>.issues`, as one JSON file per issue with the data GitHub returned, so they can be read without Gittori. They can't be put back on GitHub as they were.
 - Fine-grained tokens also need read-only access to **Issues** or **Pull requests**, whichever you back up.
 - GitHub allows 5000 requests per hour with a token, but only 60 without one. When they are used up, the run waits, after all repositories have been backed up. Each pull request takes one request the first time.
-- Images and other attachments are not downloaded, only their links are kept. Issues and comments that are deleted on GitHub stay in the backup.
+- Markdown is formatted, except HTML in it, of which only the text is shown. Images and other attachments are not downloaded, only their links are kept. Issues and comments that are deleted on GitHub stay in the backup.
 
 ![Issues](docs/issues.png)
 

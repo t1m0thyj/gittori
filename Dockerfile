@@ -6,7 +6,9 @@ COPY *.go ./
 COPY templates ./templates
 COPY static ./static
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /gittori .
-RUN mkdir /licenses && cp /usr/local/go/LICENSE /licenses/go && cp "$(go list -m -f '{{.Dir}}' github.com/robfig/cron/v3)/LICENSE" /licenses/cron
+RUN mkdir /licenses && cp /usr/local/go/LICENSE /licenses/go && \
+    cp "$(go list -m -f '{{.Dir}}' github.com/robfig/cron/v3)/LICENSE" /licenses/cron && \
+    cp "$(go list -m -f '{{.Dir}}' github.com/yuin/goldmark)/LICENSE" /licenses/goldmark
 
 FROM alpine:3.25
 RUN apk add --no-cache ca-certificates git tini tzdata

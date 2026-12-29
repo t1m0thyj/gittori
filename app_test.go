@@ -747,7 +747,7 @@ func TestIssues(t *testing.T) {
 	const api = "/repos/me/a"
 	lists := map[string][]map[string]any{
 		// 2 and 3 were updated in the same second
-		api + "/issues": {post(1, 1, map[string]any{"body": "<script>alert(3)</script>", "labels": []any{map[string]any{"name": "bug"}}}),
+		api + "/issues": {post(1, 1, map[string]any{"body": "<script>alert(3)</script>\n\n**bold**", "labels": []any{map[string]any{"name": "bug"}}}),
 			post(2, 2, map[string]any{"state": "closed", "user": nil}),
 			post(3, 2, map[string]any{"state": "closed", "pull_request": map[string]any{"merged_at": "2024-01-02T00:00:00Z"}}),
 			post(4, 4, nil)},
@@ -849,6 +849,7 @@ func TestIssues(t *testing.T) {
 		t.Error("open issue shown")
 	}
 	get("/r/me/a/issues?page=99", "Title 1")
+	get("/r/me/a/pull/3", "Title 3")
 	if body := get("/issues", "Title 1", "me/a", `href="/r/me/a/issues/4"`); strings.Index(body, "Title 4") > strings.Index(body, "Title 1") {
 		t.Error("newest issue not first")
 	}
@@ -858,8 +859,8 @@ func TestIssues(t *testing.T) {
 		t.Error("saved issues hidden after turning the setting off")
 	}
 	f.accounts(account)
-	if body := get("/r/me/a/issues/1", "&lt;script&gt;alert(3)", "body 11", "body 12"); strings.Contains(body, "<script>alert") {
-		t.Error("issue text not escaped")
+	if body := get("/r/me/a/issues/1", "<strong>bold</strong>", "body 11", "body 12"); strings.Contains(body, "<script>alert") {
+		t.Error("script in an issue was not removed")
 	}
 	if body := get("/r/me/a/issues/3", "bob", "approved", "main.go", "&#43;new", "body 21"); strings.Contains(body, "silent") {
 		t.Error("empty review shown")
@@ -1253,6 +1254,35 @@ func TestLastRunInHeader(t *testing.T) {
 		// Reloading would discard what is being typed
 		if strings.Contains(body, `http-equiv="refresh"`) {
 			t.Errorf("%s: settings page reloads itself", status)
+		}
+	}
+}
+
+func TestMarkdown(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]string{
+		"one\ntwo **bold** ~~gone~~ `<b>`": "<p>one<br>\ntwo <strong>bold</strong> <del>gone</del> <code>&lt;b&gt;</code></p>",
+		"- [x] done":                       "<ul>\n<li><input checked=\"\" disabled=\"\" type=\"checkbox\"> done</li>\n</ul>",
+		"|a|\n|-:|\n|1|":                   "<table>\n<thead>\n<tr>\n<th align=\"right\">a</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td align=\"right\">1</td>\n</tr>\n</tbody>\n</table>",
+		"https://example.com/?a=1&b":       `<p><a href="https://example.com/?a=1&amp;b">https://example.com/?a=1&amp;b</a></p>`,
+		"[a](javascript:alert(1))":         `<p><a href="">a</a></p>`,
+		// Images are not loaded
+		"![my shot](https://x.com/a.png)":                       `<p><a href="https://x.com/a.png">my shot</a></p>`,
+		"[![ci](https://x.com/i)](https://x.com)":               `<p><a href="https://x.com">ci</a></p>`,
+		`<img width="9" alt="Image" src="https://x.com/a?b&c">`: `<p><a href="https://x.com/a?b&amp;c">Image</a></p>`,
+		"![](https://x.com/a)":                                  `<p><a href="https://x.com/a">Image</a></p>`,
+		"![a](javascript:x) <img src=\"javascript:x\">b":        "<p>a b</p>",
+		"`List<String>` <T>":                                    "<p><code>List&lt;String&gt;</code> </p>",
+		// HTML loses its tags, but no text
+		"<details><summary>More &amp; more</summary>\n\n*text*\n\n</details>": "<p>More &amp; more</p>\n<p><em>text</em></p>",
+		"<ul>\n<li>one</li>\n<li>two</li>\n</ul>":                             "<p>one<br>\ntwo</p>",
+		"a<br>b <kbd onclick=x>c</kbd> <!-- note -->":                         "<p>a<br>b c </p>",
+		"<script>alert(1)</script>":                                           "<p>alert(1)</p>",
+		"<!-- a\n\n<b> -->":                                                   "",
+		"<p>&lt;script&gt;":                                                   "<p>&lt;script&gt;</p>",
+	} {
+		if got := strings.TrimSpace(string(renderMarkdown(text))); got != want {
+			t.Errorf("%q:\n got %s\nwant %s", text, got, want)
 		}
 	}
 }

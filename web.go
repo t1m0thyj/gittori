@@ -68,6 +68,7 @@ func NewWeb(store *Store, backup *Backup, password string) http.Handler {
 	mux.HandleFunc("GET /r/{owner}/{name}/commit/{sha}", w.commit)
 	mux.HandleFunc("GET /r/{owner}/{name}/issues", w.issues)
 	mux.HandleFunc("GET /r/{owner}/{name}/issues/{number}", w.issue)
+	mux.HandleFunc("GET /r/{owner}/{name}/pull/{number}", w.issue) // For relative links in issues
 	mux.HandleFunc("GET /r/{owner}/{name}/raw", w.raw)
 	mux.HandleFunc("GET /r/{owner}/{name}/zip", w.zip)
 	mux.Handle("GET /static/", http.FileServerFS(assets))
@@ -165,8 +166,9 @@ var funcs = template.FuncMap{
 		}
 		return fmt.Sprintf("%.1f PB", f/1000)
 	},
-	"short": func(sha string) string { return sha[:min(len(sha), 8)] },
-	"join":  strings.Join,
+	"short":    func(sha string) string { return sha[:min(len(sha), 8)] },
+	"join":     strings.Join,
+	"markdown": renderMarkdown,
 }
 
 func (w *Web) render(rw http.ResponseWriter, status int, page string, data map[string]any) {
